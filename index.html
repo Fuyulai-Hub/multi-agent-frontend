@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>多 Agent 协作系统 · 运行面板</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">MΛS</span>
+      <div>
+        <h1>多 Agent 协作系统</h1>
+        <p>产品 → 研发 → 评审 → 测试 → 验收 → 报告 · 自学习闭环</p>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-view="runs">运行流水线</button>
+      <button class="tab" data-view="experience">经验库</button>
+      <button class="tab" data-view="learning">自学习报告</button>
+      <button id="open-settings" class="settings-btn" title="配置 API Key / Base URL / 默认模型">
+        <span class="gear">⚙</span>模型配置
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 运行视图 -->
+    <section id="view-runs" class="view active">
+      <!-- 对话入口：输入文字需求，发起一次流水线 -->
+      <div class="composer">
+        <div class="composer-head">
+          <span class="composer-title">发起新需求</span>
+          <div class="composer-controls">
+            <label class="control">
+              <span class="control-label">模型</span>
+              <select id="llm-model-select" title="按当前 API Key 动态获取，点击「模型配置」可切换 Key"></select>
+            </label>
+            <button id="reload-models" class="ghost-btn" title="按当前凭据重新获取可用模型列表">⟳ 刷新模型</button>
+            <label class="control">
+              <span class="control-label">流程</span>
+              <select id="new-profile">
+                <option value="">默认</option>
+                <option value="strict">strict（含方案评审）</option>
+                <option value="lean">lean（裁剪代码审查）</option>
+              </select>
+            </label>
+            <label class="control switch-control"
+              title="技能系统总开关：开启后按 config/skills/*/SKILL.md 的 trigger 规则向节点 Prompt 注入技能约束。「技能工具调用」开关在「⚙ 模型配置」弹窗内。勾选即时写入 config/system.yaml，下一次运行生效（运行中的流水线不受影响）">
+              <input id="skills-toggle" type="checkbox">
+              <span class="control-label">技能</span>
+            </label>
+            <label class="control switch-control" id="websearch-control"
+              title="联网搜索总开关：开启后模型可自主调用 web_search 工具检索公开网页资料（标题/链接/摘要），用于核实版本号、法规标准、API 规范等最新事实。勾选即时写入 config/inputs.yaml 的 websearch.enabled，下一次运行生效（运行中的流水线不受影响）。默认走免 Key 通道（必应网页 RSS）；改用 Bing / Tavily / SerpAPI 官方接口需自备 Key 并手改该文件的 provider 与 api_key">
+              <input id="websearch-toggle" type="checkbox">
+              <span class="control-label">联网</span>
+            </label>
+          </div>
+        </div>
+        <textarea id="new-requirement" rows="9"
+          placeholder="输入你的需求……&#10;&#10;离线 Provider 需使用结构化 Markdown（点下方「载入示例模板」查看格式）；&#10;配置真实 LLM 后可直接输入任意自然语言；&#10;支持直接粘贴截图 / 图片，或粘贴复制的文档文件（与上方按钮上传同链路）。"></textarea>
+        <div id="image-tray" class="image-tray" hidden></div>
+        <div class="composer-bar">
+          <button id="load-example" class="ghost-btn">载入示例模板</button>
+          <label id="upload-doc-btn" class="ghost-btn"
+            title="上传需求文档：md/txt/markdown/csv/json/yaml/docx 可直接解析；PDF/pptx/xlsx 需先在 config/mcp.yaml 配置文档解析 MCP 服务">
+            上传需求文档
+            <input id="upload-doc" type="file" hidden
+              accept=".md,.markdown,.txt,.text,.csv,.json,.yaml,.yml,.rst,.docx,.pdf,.pptx,.xlsx">
+          </label>
+          <label id="upload-image-btn" class="ghost-btn"
+            title="上传需求附图：png/jpg/jpeg/webp/gif，单张 ≤5MB、最多 4 张；图片随需求文字一起进入流水线并存档到运行目录（读图需在 config/system.yaml 开启 llm.vision，默认关闭）">
+            上传图片
+            <input id="upload-image" type="file" hidden multiple
+              accept="image/png,image/jpeg,image/webp,image/gif">
+          </label>
+          <span id="upload-name" class="composer-status"></span>
+          <button id="cancel-upload" class="ghost-btn" hidden
+            title="取消本次上传：清除已选择的文档，回到未上传状态（服务端暂存文件同时删除）">✕ 取消上传</button>
+          <div id="context-usage" class="ctx" title="当前所选运行的单次调用上下文峰值占用">
+            <div class="ctx-bar"><div class="ctx-fill"></div></div>
+            <span class="ctx-text">上下文 --</span>
+          </div>
+          <span id="composer-status" class="composer-status"></span>
+          <button id="start-run" class="primary">发送需求（Enter）</button>
+        </div>
+      </div>
+      <!-- 对话区：发出的需求消息 + 对应运行记录（消息点开即看执行情况与思考链路） -->
+      <div class="chat">
+        <div class="panel-title">
+          <h2>对话</h2>
+          <span class="chat-hint">Enter 发送 · Shift+Enter 换行 · 可直接粘贴截图 / 复制的文件 · 上一个任务进行中也可继续发送新需求</span>
+        </div>
+        <div id="chat-messages" class="chat-messages"></div>
+      </div>
+      <div class="runs-grid">
+        <aside class="run-list">
+          <div class="panel-title">
+            <h2>运行记录</h2>
+            <button id="refresh-runs" class="ghost" title="刷新">⟳</button>
+          </div>
+          <ul id="runs"></ul>
+        </aside>
+        <section class="run-detail" id="run-detail">
+          <div class="empty">请选择左侧的运行记录，或在上方输入新需求</div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 经验库视图 -->
+    <section id="view-experience" class="view">
+      <div class="panel-title">
+        <h2>分级经验库</h2>
+        <div class="filters" id="tier-filters">
+          <button class="chip active" data-tier="all">全部</button>
+          <button class="chip" data-tier="L1">L1 即时</button>
+          <button class="chip" data-tier="L2">L2 项目</button>
+          <button class="chip" data-tier="L3">L3 全局</button>
+        </div>
+      </div>
+      <div id="experience-stats" class="stats-row"></div>
+      <div id="experience-list" class="exp-list"></div>
+    </section>
+
+    <!-- 自学习报告视图 -->
+    <section id="view-learning" class="view">
+      <div class="panel-title"><h2>自学习效果报告</h2></div>
+      <div id="metrics-chart" class="chart"></div>
+      <article id="learning-report" class="markdown"></article>
+    </section>
+  </main>
+
+  <!-- 模型配置弹窗：API Key / Base URL / 默认模型，保存后立即生效 -->
+  <div id="settings-overlay" class="overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-head">
+        <h2 id="settings-title">模型配置</h2>
+        <button id="settings-close" class="icon-btn" title="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span class="field-label">供应商（仅支持 OpenAI 兼容协议 API）</span>
+          <select id="cfg-provider">
+            <option value="openai_compatible">◈ 自定义（OpenAI 兼容）</option>
+            <option value="offline">offline · 内置确定性（无需 Key）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">接口地址（Base URL）</span>
+          <input id="cfg-base-url" type="text" placeholder="https://api.example.com/v1" spellcheck="false">
+        </label>
+        <div class="field">
+          <span class="field-label">API Key</span>
+          <div class="key-row">
+            <input id="cfg-api-key" type="password" placeholder="输入你的 API Key" autocomplete="off" spellcheck="false">
+            <button id="cfg-eye" class="ghost-btn" type="button" title="显示/隐藏">👁</button>
+            <button id="cfg-test" class="ghost-btn" type="button">测试连接</button>
+          </div>
+        </div>
+        <label class="field">
+          <span class="field-label">默认模型（可点「测试连接」后从下拉选择，或手动输入）</span>
+          <input id="cfg-model" type="text" list="cfg-model-list" placeholder="例如 DeepSeek / Qwen / GLM" spellcheck="false">
+          <datalist id="cfg-model-list"></datalist>
+        </label>
+        <label class="field">
+          <span class="field-label">上下文窗口（token，平台当前不超过 256K = 262144）</span>
+          <input id="cfg-context-window" type="number" min="1024" step="1024" placeholder="例如 262144">
+        </label>
+        <label class="field">
+          <span class="field-label">令牌备注名（可选）</span>
+          <input id="cfg-token-name" type="text" placeholder="例如 fa_244511009">
+        </label>
+        <div class="field">
+          <span class="field-label">工具调用（写入 config/system.yaml 的 llm.tools_enabled，保存后下一次运行生效）</span>
+          <label class="switch-row">
+            <input id="cfg-tools-enabled" type="checkbox">
+            启用 function calling（模型可发起 tool_calls，由 MCP 服务 / 技能工具真实执行）
+          </label>
+        </div>
+        <div class="field">
+          <span class="field-label">技能系统（写入 config/system.yaml 的 runtime.skills，保存后下一次运行生效）</span>
+          <label class="switch-row">
+            <input id="cfg-skills-enabled" type="checkbox">
+            启用技能（enabled：技能文本注入与技能工具的总开关）
+          </label>
+          <label class="switch-row">
+            <input id="cfg-skills-tools-enabled" type="checkbox">
+            启用技能工具调用（tools_enabled：模型可调用 skill_&lt;id&gt; 工具，需与上方同时开启及工具调用总开关）
+          </label>
+        </div>
+        <div class="field">
+          <span class="field-label">ReAct 推理-行动循环（写入 config/system.yaml 的 runtime.react，保存后下一次运行生效）</span>
+          <label class="switch-row">
+            <input id="cfg-react-enabled" type="checkbox">
+            启用 ReAct（enabled：模型按 Thought → Action → Observation 逐步推进，每步留痕）
+          </label>
+          <label class="switch-row">
+            <input id="cfg-react-require-thought" type="checkbox">
+            强制思考（require_thought：发起工具调用却没写思考时告警，不阻断）
+          </label>
+          <label class="react-steps-row">
+            单节点最大步数（max_steps）
+            <input id="cfg-react-max-steps" type="number" min="1" max="12" step="1" placeholder="4">
+          </label>
+          <div id="cfg-react-note" class="react-note"></div>
+        </div>
+        <div id="cfg-status" class="modal-status"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="cfg-cancel" class="ghost-btn">取消</button>
+        <button id="cfg-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <!-- 前后端分离：页面由本宿主提供、接口在另一端口时，用
+       index.html?api=http://<后端主机>:8000 指定接口地址（同源部署可省略）。 -->
+</body>
+</html>
